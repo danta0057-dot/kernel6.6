@@ -1,0 +1,399 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Newboot <newboot@local>
+Date: Wed, 16 Dec 2026 14:55:00 +0300
+Subject: [PATCH] clk: mediatek: add mt6768 core clock driver
+
+---
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -132,6 +132,14 @@ config COMMON_CLK_MT6765
+        help
+          This driver supports MediaTek MT6765 basic clocks.
+ 
++config COMMON_CLK_MT6768
++       bool "Clock driver for MediaTek MT6768"
++       depends on (ARCH_MEDIATEK && ARM64) || COMPILE_TEST
++       select COMMON_CLK_MEDIATEK
++       default ARCH_MEDIATEK && ARM64
++       help
++         This driver supports MediaTek MT6768 basic clocks.
++
+ config COMMON_CLK_MT6765_AUDIOSYS
+        tristate "Clock driver for MediaTek MT6765 audiosys"
+diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -4,5 +4,6 @@
+ 
+ obj-$(CONFIG_COMMON_CLK_MT6765) += clk-mt6765.o
++obj-$(CONFIG_COMMON_CLK_MT6768) += clk-mt6768.o
+ obj-$(CONFIG_COMMON_CLK_MT6765_AUDIOSYS) += clk-mt6765-audio.o
+ obj-$(CONFIG_COMMON_CLK_MT6765_CAMSYS) += clk-mt6765-cam.o
+diff --git a/drivers/clk/mediatek/clk-mt6768.c b/drivers/clk/mediatek/clk-mt6768.c
+new file mode 100644
+index 000000000000..111111111111
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt6768.c
+@@ -0,0 +1,359 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * MediaTek MT6768 Core Clock Driver (apmixedsys, topckgen, infracfg_ao)
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/platform_device.h>
++#include <linux/mod_devicetable.h>
++#include "clk-gate.h"
++#include "clk-mtk.h"
++#include "clk-mux.h"
++#include "clk-pll.h"
++
++static DEFINE_SPINLOCK(mt6768_clk_lock);
++
++static const struct mtk_gate_regs mt6768_cg_regs_0 = { .set_ofs = 0x14, .clr_ofs = 0x14, .sta_ofs = 0x14 };
++static const struct mtk_gate_regs mt6768_cg_regs_1 = { .set_ofs = 0x0, .clr_ofs = 0x0, .sta_ofs = 0x0 };
++static const struct mtk_gate_regs mt6768_cg_regs_2 = { .set_ofs = 0x104, .clr_ofs = 0x104, .sta_ofs = 0x104 };
++static const struct mtk_gate_regs mt6768_cg_regs_3 = { .set_ofs = 0x200, .clr_ofs = 0x200, .sta_ofs = 0x200 };
++static const struct mtk_gate_regs mt6768_cg_regs_4 = { .set_ofs = 0x74, .clr_ofs = 0x74, .sta_ofs = 0x74 };
++static const struct mtk_gate_regs mt6768_cg_regs_5 = { .set_ofs = 0x90, .clr_ofs = 0x84, .sta_ofs = 0x80 };
++static const struct mtk_gate_regs mt6768_cg_regs_6 = { .set_ofs = 0x94, .clr_ofs = 0x8c, .sta_ofs = 0x88 };
++static const struct mtk_gate_regs mt6768_cg_regs_7 = { .set_ofs = 0xac, .clr_ofs = 0xa8, .sta_ofs = 0xa4 };
++static const struct mtk_gate_regs mt6768_cg_regs_8 = { .set_ofs = 0xc8, .clr_ofs = 0xc4, .sta_ofs = 0xc0 };
++
++static const char * const mux_parents_0[] = { "clk26m", "syspll_d7", "syspll1_d4", "syspll3_d2" };
++static const char * const mux_parents_1[] = { "clk26m", "dmpll_ck", "apll1_ck" };
++static const char * const mux_parents_2[] = { "clk26m", "mmpll_ck", "syspll1_d2", "syspll_d5", "syspll1_d4", "univpll_d5", "univpll1_d2", "mmpll_d2" };
++static const char * const mux_parents_3[] = { "clk26m", "syspll4_d2", "univpll2_d2", "syspll1_d2", "univpll1_d2", "syspll_d3", "univpll_d3" };
++static const char * const mux_parents_4[] = { "clk26m", "mfgpll_ck", "syspll_d3", "univpll_d3" };
++static const char * const mux_parents_5[] = { "clk26m", "syspll1_d4", "syspll1_d2" };
++static const char * const mux_parents_6[] = { "clk26m", "usb20_192m_d8", "univpll2_d8", "usb20_192m_d4", "univpll2_d32", "usb20_192m_d16", "usb20_192m_d32" };
++static const char * const mux_parents_7[] = { "clk26m", "univpll2_d8" };
++static const char * const mux_parents_8[] = { "clk26m", "syspll3_d2", "syspll4_d2", "syspll2_d4" };
++static const char * const mux_parents_9[] = { "clk26m", "syspll1_d2", "univpll1_d4", "syspll2_d2" };
++static const char * const mux_parents_10[] = { "clk26m", "msdcpll_ck", "syspll2_d2", "syspll4_d2", "univpll1_d2", "syspll1_d2", "univpll_d5", "univpll1_d4" };
++static const char * const mux_parents_11[] = { "clk26m", "msdcpll_d2", "univpll2_d2", "syspll2_d2", "syspll1_d4", "univpll1_d4", "usb20_192m_d4", "syspll2_d4" };
++static const char * const mux_parents_12[] = { "clk26m", "syspll3_d4", "syspll4_d4", "syspll1_d16" };
++static const char * const mux_parents_13[] = { "clk26m", "syspll1_d4", "syspll4_d2" };
++static const char * const mux_parents_14[] = { "clk26m", "apll1_ck" };
++static const char * const mux_parents_15[] = { "clk26m", "apll1_d2", "apll1_d4", "apll1_d8" };
++static const char * const mux_parents_16[] = { "clk26m", "univpll2_d4", "ulposc1_d2", "ulposc1_d8" };
++static const char * const mux_parents_17[] = { "clk26m", "syspll1_d2", "syspll_d3" };
++static const char * const mux_parents_18[] = { "clk26m", "syspll1_d2", "syspll1_d4", "syspll1_d8" };
++static const char * const mux_parents_19[] = { "clk26m", "univpll3_d4" };
++static const char * const mux_parents_20[] = { "clk26m", "syspll1_d8" };
++static const char * const mux_parents_21[] = { "clk26m", "univpll3_d4", "univpll3_d2", "syspll1_d8", "syspll2_d8" };
++static const char * const mux_parents_22[] = { "clk26m", "univpll3_d4", "syspll1_d8" };
++static const char * const mux_parents_23[] = { "clk26m", "univpll1_d4", "univpll1_d2", "univpll2_d2" };
++static const char * const mux_parents_24[] = { "clk26m", "msdcpll_ck", "univpll_d3", "univpll2_d2", "univpll1_d2", "syspll1_d2" };
++static const char * const mux_parents_25[] = { "clk26m", "ulposc1_d4", "ulposc1_d8", "ulposc1_d16", "ulposc1_d32" };
++static const char * const mux_parents_26[] = { "clk26m", "univpll1_d4", "univpll1_d2", "univpll2_d2" };
++static const char * const mux_parents_27[] = { "clk26m", "mmpll_ck", "syspll1_d2", "syspll_d5", "syspll1_d4", "syspll_d3", "univpll_d3", "univpll1_d2" };
++static const char * const mux_parents_28[] = { "clk26m", "syspll_d2", "syspll1_d2", "syspll_d5", "mmpll_ck", "univpll_d5", "univpll1_d2", "mmpll_d2" };
++
++static const struct mtk_pll_data plls[] = {
++	{ .id = 1, .name = "armpll", .reg = 0x208, .pwr_reg = 0x214, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x2, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x20c, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 0, .name = "armpll_l", .reg = 0x218, .pwr_reg = 0x224, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x2, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x21c, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 2, .name = "ccipll", .reg = 0x228, .pwr_reg = 0x234, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x2, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x22c, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 6, .name = "univ2pll", .reg = 0x238, .pwr_reg = 0x244, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x1, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x23c, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 4, .name = "mfgpll", .reg = 0x248, .pwr_reg = 0x254, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x0, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x24c, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 3, .name = "mainpll", .reg = 0x258, .pwr_reg = 0x264, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x3, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x25c, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 8, .name = "apll1", .reg = 0x308, .pwr_reg = 0x318, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x0, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 32, .pcwibits = 8, .pcw_reg = 0x310, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 5, .name = "mmpll", .reg = 0x31c, .pwr_reg = 0x328, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x0, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x320, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 9, .name = "mpll", .reg = 0x32c, .pwr_reg = 0x338, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x2, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x330, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++	{ .id = 7, .name = "msdcpll", .reg = 0x33c, .pwr_reg = 0x348, .en_mask = 0x0, .pd_reg = 0x0, .pd_shift = 0, .flags = 0x0, .rst_bar_mask = 0x800000, .fmin = 1500000000UL, .fmax = 3800000000UL, .pcwbits = 22, .pcwibits = 8, .pcw_reg = 0x340, .pcw_shift = 0, .pcw_chg_reg = 0x0 },
++};
++
++static const struct mtk_gate apmixed_clks[] = {
++	GATE_MTK_FLAGS(12, "apmixed_ssusb26m", "f_f26m_ck", &mt6768_cg_regs_0, 4, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(13, "apmixed_appll26m", "f_f26m_ck", &mt6768_cg_regs_0, 5, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(14, "apmixed_mipic026m", "f_f26m_ck", &mt6768_cg_regs_0, 6, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(15, "apmixed_mdpll26m", "f_f26m_ck", &mt6768_cg_regs_0, 7, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(16, "apmixed_mmsys26m", "f_f26m_ck", &mt6768_cg_regs_0, 8, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(17, "apmixed_ufs26m", "f_f26m_ck", &mt6768_cg_regs_0, 9, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(18, "apmixed_mipic126m", "f_f26m_ck", &mt6768_cg_regs_0, 11, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(19, "apmixed_mempll26m", "f_f26m_ck", &mt6768_cg_regs_0, 13, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(20, "apmixed_lvpll26m", "f_f26m_ck", &mt6768_cg_regs_0, 14, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(21, "apmixed_mipid026m", "f_f26m_ck", &mt6768_cg_regs_0, 16, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++};
++
++static const struct mtk_fixed_factor top_divs[] = {
++	FACTOR_FLAGS(0, "syspll_ck", "mainpll", 1, 1, 0x1),
++	FACTOR_FLAGS(0, "mainpll", "", 2, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "syspll1_d8", 0, 0, 0x800000001),
++	FACTOR_FLAGS(5, "syspll1_d16", "syspll_d2", 1, 16, 0x6),
++	FACTOR_FLAGS(0, "mainpll", "", 7, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "syspll2_d8", 0, 0, 0x800000001),
++	FACTOR_FLAGS(10, "syspll_d5", "mainpll", 1, 5, 0xb),
++	FACTOR_FLAGS(0, "syspll_d5", "", 12, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "syspll4_d2", 0, 0, 0x200000001),
++	FACTOR_FLAGS(15, "syspll4_d4", "syspll_d7", 1, 4, 0x10),
++	FACTOR_FLAGS(0, "univpll", "", 17, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "usb20_192m_d16", 0, 0, 0x1000000001),
++	FACTOR_FLAGS(20, "usb20_192m_d32", "usb20_192m_ck", 1, 32, 0x15),
++	FACTOR_FLAGS(0, "univ2pll", "", 22, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "univpll1_d4", 0, 0, 0x400000001),
++	FACTOR_FLAGS(25, "univpll_d3", "univpll", 1, 3, 0x1a),
++	FACTOR_FLAGS(0, "univpll_d3", "", 27, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "univpll2_d32", 0, 0, 0x2000000001),
++	FACTOR_FLAGS(30, "univpll_d5", "univpll", 1, 5, 0x1f),
++	FACTOR_FLAGS(0, "univpll_d5", "", 32, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "mmpll_d2", 0, 0, 0x200000001),
++	FACTOR_FLAGS(35, "mpll_ck", "mpll", 1, 1, 0x24),
++	FACTOR_FLAGS(0, "mpll_ck", "", 37, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "msdcpll_ck", 0, 0, 0x100000001),
++	FACTOR_FLAGS(40, "msdcpll_d2", "msdcpll_ck", 1, 2, 0x29),
++	FACTOR_FLAGS(0, "apll1", "", 42, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "apll1_d8", 0, 0, 0x800000001),
++	FACTOR_FLAGS(45, "ulposc1_ck", "ulposc1", 1, 1, 0x2e),
++	FACTOR_FLAGS(0, "ulposc1_ck", "", 47, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "ulposc1_d16", 0, 0, 0x1000000001),
++	FACTOR_FLAGS(50, "ulposc1_d32", "ulposc1_ck", 1, 32, 0x35),
++	FACTOR_FLAGS(0, "clk_26m_ck", "", 54, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "scp_ck", 0, 0, 0x100000001),
++	FACTOR_FLAGS(57, "mfg_ck", "mfg_sel", 1, 1, 0x3a),
++	FACTOR_FLAGS(0, "uart_sel", "", 59, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "msdc50_0_ck", 0, 0, 0x100000001),
++	FACTOR_FLAGS(61, "msdc30_1_ck", "msdc30_1_sel", 1, 1, 0x3e),
++	FACTOR_FLAGS(0, "audio_sel", "", 63, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "f_fdisp_pwm_ck", 0, 0, 0x100000001),
++	FACTOR_FLAGS(66, "sspm_ck", "sspm_sel", 1, 1, 0x43),
++	FACTOR_FLAGS(0, "dxcc_sel", "", 68, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "f_fseninf_ck", 0, 0, 0x100000001),
++	FACTOR_FLAGS(71, "aes_fde_ck", "aes_fde_sel", 1, 1, 0x48),
++	FACTOR_FLAGS(0, "venc_sel", "", 73, 0, 0x0),
++	FACTOR_FLAGS(0, "", "", 0, 0, 0x0),
++	FACTOR_FLAGS(1, "", "clk_13m_ck", 0, 0, 0x200000001),
++};
++
++static const struct mtk_mux top_muxes[] = {
++	{ .id = 80, .name = "axi_sel", .parent_names = mux_parents_0, .num_parents = 4, .flags = 0x800, .mux_ofs = 0x40, .set_ofs = 0x44, .clr_ofs = 0x48, .upd_ofs = 0x4, .mux_shift = 0, .mux_width = 2, .gate_shift = 7, .upd_shift = 0, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 81, .name = "mem_sel", .parent_names = mux_parents_1, .num_parents = 3, .flags = 0x800, .mux_ofs = 0x40, .set_ofs = 0x44, .clr_ofs = 0x48, .upd_ofs = 0x4, .mux_shift = 8, .mux_width = 2, .gate_shift = 15, .upd_shift = 1, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 82, .name = "mm_sel", .parent_names = mux_parents_2, .num_parents = 8, .flags = 0x8000, .mux_ofs = 0x40, .set_ofs = 0x44, .clr_ofs = 0x48, .upd_ofs = 0x4, .mux_shift = 16, .mux_width = 3, .gate_shift = 23, .upd_shift = 2, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 83, .name = "scp_sel", .parent_names = mux_parents_3, .num_parents = 7, .flags = 0x4, .mux_ofs = 0x40, .set_ofs = 0x44, .clr_ofs = 0x48, .upd_ofs = 0x4, .mux_shift = 24, .mux_width = 3, .gate_shift = 31, .upd_shift = 3, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 84, .name = "mfg_sel", .parent_names = mux_parents_4, .num_parents = 4, .flags = 0x4, .mux_ofs = 0x50, .set_ofs = 0x54, .clr_ofs = 0x58, .upd_ofs = 0x4, .mux_shift = 0, .mux_width = 2, .gate_shift = 7, .upd_shift = 4, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 85, .name = "atb_sel", .parent_names = mux_parents_5, .num_parents = 3, .flags = 0x4, .mux_ofs = 0x50, .set_ofs = 0x54, .clr_ofs = 0x58, .upd_ofs = 0x4, .mux_shift = 8, .mux_width = 2, .gate_shift = 15, .upd_shift = 5, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 86, .name = "camtg_sel", .parent_names = mux_parents_6, .num_parents = 7, .flags = 0x4, .mux_ofs = 0x50, .set_ofs = 0x54, .clr_ofs = 0x58, .upd_ofs = 0x4, .mux_shift = 16, .mux_width = 3, .gate_shift = 23, .upd_shift = 6, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 87, .name = "camtg1_sel", .parent_names = mux_parents_6, .num_parents = 7, .flags = 0x4, .mux_ofs = 0x50, .set_ofs = 0x54, .clr_ofs = 0x58, .upd_ofs = 0x4, .mux_shift = 24, .mux_width = 3, .gate_shift = 31, .upd_shift = 7, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 88, .name = "camtg2_sel", .parent_names = mux_parents_6, .num_parents = 7, .flags = 0x4, .mux_ofs = 0x60, .set_ofs = 0x64, .clr_ofs = 0x68, .upd_ofs = 0x4, .mux_shift = 0, .mux_width = 3, .gate_shift = 7, .upd_shift = 8, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 89, .name = "camtg3_sel", .parent_names = mux_parents_6, .num_parents = 7, .flags = 0x4, .mux_ofs = 0x60, .set_ofs = 0x64, .clr_ofs = 0x68, .upd_ofs = 0x4, .mux_shift = 8, .mux_width = 3, .gate_shift = 15, .upd_shift = 9, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 90, .name = "uart_sel", .parent_names = mux_parents_7, .num_parents = 2, .flags = 0x4, .mux_ofs = 0x60, .set_ofs = 0x64, .clr_ofs = 0x68, .upd_ofs = 0x4, .mux_shift = 16, .mux_width = 1, .gate_shift = 23, .upd_shift = 10, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 91, .name = "spi_sel", .parent_names = mux_parents_8, .num_parents = 4, .flags = 0x4, .mux_ofs = 0x60, .set_ofs = 0x64, .clr_ofs = 0x68, .upd_ofs = 0x4, .mux_shift = 24, .mux_width = 2, .gate_shift = 31, .upd_shift = 11, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 92, .name = "msdc5hclk", .parent_names = mux_parents_9, .num_parents = 4, .flags = 0x4, .mux_ofs = 0x70, .set_ofs = 0x74, .clr_ofs = 0x78, .upd_ofs = 0x4, .mux_shift = 0, .mux_width = 2, .gate_shift = 7, .upd_shift = 12, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 93, .name = "msdc50_0_sel", .parent_names = mux_parents_10, .num_parents = 8, .flags = 0x4, .mux_ofs = 0x70, .set_ofs = 0x74, .clr_ofs = 0x78, .upd_ofs = 0x4, .mux_shift = 8, .mux_width = 3, .gate_shift = 15, .upd_shift = 13, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 94, .name = "msdc30_1_sel", .parent_names = mux_parents_11, .num_parents = 8, .flags = 0x4, .mux_ofs = 0x70, .set_ofs = 0x74, .clr_ofs = 0x78, .upd_ofs = 0x4, .mux_shift = 16, .mux_width = 3, .gate_shift = 23, .upd_shift = 14, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 95, .name = "audio_sel", .parent_names = mux_parents_12, .num_parents = 4, .flags = 0x4, .mux_ofs = 0x70, .set_ofs = 0x74, .clr_ofs = 0x78, .upd_ofs = 0x4, .mux_shift = 24, .mux_width = 2, .gate_shift = 31, .upd_shift = 15, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 96, .name = "aud_intbus_sel", .parent_names = mux_parents_13, .num_parents = 3, .flags = 0x4, .mux_ofs = 0x80, .set_ofs = 0x84, .clr_ofs = 0x88, .upd_ofs = 0x4, .mux_shift = 0, .mux_width = 2, .gate_shift = 7, .upd_shift = 16, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 97, .name = "aud_1_sel", .parent_names = mux_parents_14, .num_parents = 2, .flags = 0x4, .mux_ofs = 0x80, .set_ofs = 0x84, .clr_ofs = 0x88, .upd_ofs = 0x4, .mux_shift = 8, .mux_width = 1, .gate_shift = 15, .upd_shift = 17, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 98, .name = "aud_engen1_sel", .parent_names = mux_parents_15, .num_parents = 4, .flags = 0x4, .mux_ofs = 0x80, .set_ofs = 0x84, .clr_ofs = 0x88, .upd_ofs = 0x4, .mux_shift = 16, .mux_width = 2, .gate_shift = 23, .upd_shift = 18, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 99, .name = "disp_pwm_sel", .parent_names = mux_parents_16, .num_parents = 4, .flags = 0x4, .mux_ofs = 0x80, .set_ofs = 0x84, .clr_ofs = 0x88, .upd_ofs = 0x4, .mux_shift = 24, .mux_width = 2, .gate_shift = 31, .upd_shift = 19, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 100, .name = "sspm_sel", .parent_names = mux_parents_17, .num_parents = 3, .flags = 0x4, .mux_ofs = 0x90, .set_ofs = 0x94, .clr_ofs = 0x98, .upd_ofs = 0x4, .mux_shift = 0, .mux_width = 2, .gate_shift = 7, .upd_shift = 20, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 101, .name = "dxcc_sel", .parent_names = mux_parents_18, .num_parents = 4, .flags = 0x4, .mux_ofs = 0x90, .set_ofs = 0x94, .clr_ofs = 0x98, .upd_ofs = 0x4, .mux_shift = 8, .mux_width = 2, .gate_shift = 15, .upd_shift = 21, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 102, .name = "usb_top_sel", .parent_names = mux_parents_19, .num_parents = 2, .flags = 0x4, .mux_ofs = 0x90, .set_ofs = 0x94, .clr_ofs = 0x98, .upd_ofs = 0x4, .mux_shift = 16, .mux_width = 1, .gate_shift = 23, .upd_shift = 22, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 103, .name = "spm_sel", .parent_names = mux_parents_20, .num_parents = 2, .flags = 0x4, .mux_ofs = 0x90, .set_ofs = 0x94, .clr_ofs = 0x98, .upd_ofs = 0x4, .mux_shift = 24, .mux_width = 1, .gate_shift = 31, .upd_shift = 23, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 104, .name = "i2c_sel", .parent_names = mux_parents_21, .num_parents = 5, .flags = 0x4, .mux_ofs = 0xa0, .set_ofs = 0xa4, .clr_ofs = 0xa8, .upd_ofs = 0x4, .mux_shift = 0, .mux_width = 3, .gate_shift = 7, .upd_shift = 24, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 105, .name = "pwm_sel", .parent_names = mux_parents_22, .num_parents = 3, .flags = 0x4, .mux_ofs = 0xa0, .set_ofs = 0xa4, .clr_ofs = 0xa8, .upd_ofs = 0x4, .mux_shift = 8, .mux_width = 2, .gate_shift = 15, .upd_shift = 25, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 106, .name = "seninf_sel", .parent_names = mux_parents_23, .num_parents = 4, .flags = 0x4, .mux_ofs = 0xa0, .set_ofs = 0xa4, .clr_ofs = 0xa8, .upd_ofs = 0x4, .mux_shift = 16, .mux_width = 2, .gate_shift = 23, .upd_shift = 26, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 107, .name = "aes_fde_sel", .parent_names = mux_parents_24, .num_parents = 6, .flags = 0x4, .mux_ofs = 0xa0, .set_ofs = 0xa4, .clr_ofs = 0xa8, .upd_ofs = 0x4, .mux_shift = 24, .mux_width = 3, .gate_shift = 31, .upd_shift = 27, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 108, .name = "ulposc_sel", .parent_names = mux_parents_25, .num_parents = 5, .flags = 0x4, .mux_ofs = 0xb0, .set_ofs = 0xb4, .clr_ofs = 0xb8, .upd_ofs = 0x4, .mux_shift = 0, .mux_width = 3, .gate_shift = 7, .upd_shift = 28, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 109, .name = "camtm_sel", .parent_names = mux_parents_26, .num_parents = 4, .flags = 0x4, .mux_ofs = 0xb0, .set_ofs = 0xb4, .clr_ofs = 0xb8, .upd_ofs = 0x4, .mux_shift = 8, .mux_width = 2, .gate_shift = 15, .upd_shift = 29, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 110, .name = "venc_sel", .parent_names = mux_parents_27, .num_parents = 8, .flags = 0x4, .mux_ofs = 0xb0, .set_ofs = 0xb4, .clr_ofs = 0xb8, .upd_ofs = 0x4, .mux_shift = 16, .mux_width = 3, .gate_shift = 23, .upd_shift = 30, .ops = &mtk_mux_gate_clr_set_upd_ops },
++	{ .id = 111, .name = "cam_sel", .parent_names = mux_parents_28, .num_parents = 8, .flags = 0x4, .mux_ofs = 0xb0, .set_ofs = 0xb4, .clr_ofs = 0xb8, .upd_ofs = 0x4, .mux_shift = 24, .mux_width = 3, .gate_shift = 31, .upd_shift = 31, .ops = &mtk_mux_gate_clr_set_upd_ops },
++};
++
++static const struct mtk_gate top_clks[] = {
++	GATE_MTK_FLAGS(126, "md_32k", "f_frtc_ck", &mt6768_cg_regs_1, 8, &mtk_clk_gate_ops_no_setclr, 0x0),
++	GATE_MTK_FLAGS(127, "md_26m", "f_f26m_ck", &mt6768_cg_regs_1, 9, &mtk_clk_gate_ops_no_setclr, 0x0),
++	GATE_MTK_FLAGS(128, "md2_32k", "f_frtc_ck", &mt6768_cg_regs_1, 10, &mtk_clk_gate_ops_no_setclr, 0x0),
++	GATE_MTK_FLAGS(129, "md2_26m", "f_f26m_ck", &mt6768_cg_regs_1, 11, &mtk_clk_gate_ops_no_setclr, 0x0),
++	GATE_MTK_FLAGS(116, "arm_div_pll0_en", "arm_div_pll0", &mt6768_cg_regs_2, 3, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(117, "arm_div_pll1_en", "arm_div_pll1", &mt6768_cg_regs_2, 4, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(118, "arm_div_pll2_en", "arm_div_pll2", &mt6768_cg_regs_2, 5, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(119, "drc_en", "univpll2_d2", &mt6768_cg_regs_2, 6, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(120, "usb20_48m_en", "usb20_48m_div", &mt6768_cg_regs_2, 8, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(121, "univpll_48m_en", "univ_48m_div", &mt6768_cg_regs_2, 9, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(122, "mpll_104m_en", "mpll_104m_div", &mt6768_cg_regs_2, 10, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(123, "mpll_52m_en", "mpll_52m_div", &mt6768_cg_regs_2, 11, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(124, "ufs_sap", "f_f26m_ck", &mt6768_cg_regs_2, 12, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(125, "bist2fpc", "f_bist2fpc_ck", &mt6768_cg_regs_2, 16, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++};
++
++static const struct mtk_gate ifr_clks[] = {
++	GATE_MTK_FLAGS(0, "ifr_axi_dis", "axi_ck", &mt6768_cg_regs_3, 31, &mtk_clk_gate_ops_no_setclr_inv, 0x0),
++	GATE_MTK_FLAGS(85, "ifr_dcmforce", "axi_ck", &mt6768_cg_regs_4, 2, &mtk_clk_gate_ops_no_setclr, 0x0),
++	GATE_MTK_FLAGS(1, "ifr_pmic_tmr", "f_f26m_ck", &mt6768_cg_regs_5, 0, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(2, "ifr_pmic_ap", "f_f26m_ck", &mt6768_cg_regs_5, 1, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(3, "ifr_pmic_md", "f_f26m_ck", &mt6768_cg_regs_5, 2, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(4, "ifr_pmic_conn", "f_f26m_ck", &mt6768_cg_regs_5, 3, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(5, "ifr_scp_core", "scp_ck", &mt6768_cg_regs_5, 4, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(6, "ifr_sej", "axi_ck", &mt6768_cg_regs_5, 5, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(7, "ifr_apxgpt", "axi_ck", &mt6768_cg_regs_5, 6, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(8, "ifr_icusb", "axi_ck", &mt6768_cg_regs_5, 8, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(9, "ifr_gce", "axi_ck", &mt6768_cg_regs_5, 9, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(10, "ifr_therm", "axi_ck", &mt6768_cg_regs_5, 10, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(11, "ifr_i2c_ap", "i2c_ck", &mt6768_cg_regs_5, 11, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(12, "ifr_i2c_ccu", "i2c_ck", &mt6768_cg_regs_5, 12, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(13, "ifr_i2c_sspm", "i2c_ck", &mt6768_cg_regs_5, 13, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(14, "ifr_i2c_rsv", "i2c_ck", &mt6768_cg_regs_5, 14, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(15, "ifr_pwm_hclk", "axi_ck", &mt6768_cg_regs_5, 15, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(16, "ifr_pwm1", "f_fpwm_ck", &mt6768_cg_regs_5, 16, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(17, "ifr_pwm2", "f_fpwm_ck", &mt6768_cg_regs_5, 17, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(18, "ifr_pwm3", "f_fpwm_ck", &mt6768_cg_regs_5, 18, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(19, "ifr_pwm4", "f_fpwm_ck", &mt6768_cg_regs_5, 19, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(20, "ifr_pwm5", "f_fpwm_ck", &mt6768_cg_regs_5, 20, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(21, "ifr_pwm", "f_fpwm_ck", &mt6768_cg_regs_5, 21, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(22, "ifr_uart0", "f_fuart_ck", &mt6768_cg_regs_5, 22, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(23, "ifr_uart1", "f_fuart_ck", &mt6768_cg_regs_5, 23, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(24, "ifr_gce_26m", "f_f26m_ck", &mt6768_cg_regs_5, 27, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(25, "ifr_dma", "axi_ck", &mt6768_cg_regs_5, 28, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(26, "ifr_btif", "axi_ck", &mt6768_cg_regs_5, 31, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(27, "ifr_spi0", "spi_ck", &mt6768_cg_regs_6, 1, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(28, "ifr_msdc0", "msdc50_0_hclk_ck", &mt6768_cg_regs_6, 2, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(29, "ifr_msdc1", "axi_ck", &mt6768_cg_regs_6, 4, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(30, "ifr_dvfsrc", "f_f26m_ck", &mt6768_cg_regs_6, 7, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(31, "ifr_gcpu", "axi_ck", &mt6768_cg_regs_6, 8, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(32, "ifr_trng", "axi_ck", &mt6768_cg_regs_6, 9, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(33, "ifr_auxadc", "f_f26m_ck", &mt6768_cg_regs_6, 10, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(34, "ifr_cpum", "axi_ck", &mt6768_cg_regs_6, 11, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(35, "ifr_ccif1_ap", "axi_ck", &mt6768_cg_regs_6, 12, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(36, "ifr_ccif1_md", "axi_ck", &mt6768_cg_regs_6, 13, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(37, "ifr_auxadc_md", "f_f26m_ck", &mt6768_cg_regs_6, 14, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(38, "ifr_ap_dma", "axi_ck", &mt6768_cg_regs_6, 18, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(39, "ifr_xiu", "axi_ck", &mt6768_cg_regs_6, 19, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(40, "ifr_dapc", "axi_ck", &mt6768_cg_regs_6, 20, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(41, "ifr_ccif_ap", "axi_ck", &mt6768_cg_regs_6, 23, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(42, "ifr_debugtop", "axi_ck", &mt6768_cg_regs_6, 24, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(43, "ifr_audio", "axi_ck", &mt6768_cg_regs_6, 25, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(44, "ifr_ccif_md", "axi_ck", &mt6768_cg_regs_6, 26, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(45, "ifr_secore", "dxcc_ck", &mt6768_cg_regs_6, 27, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(46, "ifr_dxcc_ao", "dxcc_ck", &mt6768_cg_regs_6, 28, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(47, "ifr_dramc26", "f_f26m_ck", &mt6768_cg_regs_6, 31, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(48, "ifr_pwmfb", "f_f26m_ck", &mt6768_cg_regs_7, 0, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(49, "ifr_disp_pwm", "f_fdisp_pwm_ck", &mt6768_cg_regs_7, 2, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(50, "ifr_cldmabclk", "axi_ck", &mt6768_cg_regs_7, 3, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(51, "ifr_audio26m", "f_f26m_ck", &mt6768_cg_regs_7, 4, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(52, "ifr_spi1", "spi_ck", &mt6768_cg_regs_7, 6, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(53, "ifr_i2c4", "i2c_ck", &mt6768_cg_regs_7, 7, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(54, "ifr_mdtemp", "f_f26m_ck", &mt6768_cg_regs_7, 8, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(55, "ifr_spi2", "spi_ck", &mt6768_cg_regs_7, 9, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(56, "ifr_spi3", "spi_ck", &mt6768_cg_regs_7, 10, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(57, "ifr_hf_fsspm", "sspm_ck", &mt6768_cg_regs_7, 15, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(58, "ifr_i2c5", "i2c_ck", &mt6768_cg_regs_7, 18, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(59, "ifr_i2c5a", "i2c_ck", &mt6768_cg_regs_7, 19, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(60, "ifr_i2c5_imm", "i2c_ck", &mt6768_cg_regs_7, 20, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(61, "ifr_i2c1a", "i2c_ck", &mt6768_cg_regs_7, 21, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(62, "ifr_i2c1_imm", "i2c_ck", &mt6768_cg_regs_7, 22, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(63, "ifr_i2c2a", "i2c_ck", &mt6768_cg_regs_7, 23, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(64, "ifr_i2c2_imm", "i2c_ck", &mt6768_cg_regs_7, 24, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(65, "ifr_spi4", "spi_ck", &mt6768_cg_regs_7, 25, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(66, "ifr_spi5", "spi_ck", &mt6768_cg_regs_7, 26, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(67, "ifr_cq_dma", "axi_ck", &mt6768_cg_regs_7, 27, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(68, "ifr_faes_fde_ck", "aes_fde_ck", &mt6768_cg_regs_7, 29, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(69, "ifr_msdc0sf", "msdc50_0_ck", &mt6768_cg_regs_8, 0, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(70, "ifr_msdc1sf", "msdc50_0_ck", &mt6768_cg_regs_8, 1, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(71, "ifr_sspm_26m", "f_f26m_ck", &mt6768_cg_regs_8, 3, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(72, "ifr_sspm_32k", "f_frtc_ck", &mt6768_cg_regs_8, 4, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(73, "ifr_i2c6", "i2c_ck", &mt6768_cg_regs_8, 6, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(74, "ifr_ap_msdc0", "msdc50_0_ck", &mt6768_cg_regs_8, 7, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(75, "ifr_md_msdc0", "msdc50_0_ck", &mt6768_cg_regs_8, 8, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(76, "ifr_msdc0_clk", "msdc50_0_ck", &mt6768_cg_regs_8, 9, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(77, "ifr_msdc1_clk", "msdc30_1_ck", &mt6768_cg_regs_8, 10, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(78, "ifr_sej_f13m", "f_f26m_ck", &mt6768_cg_regs_8, 15, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(79, "ifr_aes", "axi_ck", &mt6768_cg_regs_8, 16, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(80, "ifr_mcu_pm_bclk", "axi_ck", &mt6768_cg_regs_8, 17, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(81, "ifr_ccif2_ap", "axi_ck", &mt6768_cg_regs_8, 18, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(82, "ifr_ccif2_md", "axi_ck", &mt6768_cg_regs_8, 19, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(83, "ifr_ccif3_ap", "axi_ck", &mt6768_cg_regs_8, 20, &mtk_clk_gate_ops_setclr, 0x0),
++	GATE_MTK_FLAGS(84, "ifr_ccif3_md", "axi_ck", &mt6768_cg_regs_8, 21, &mtk_clk_gate_ops_setclr, 0x0),
++};
++
++static int clk_mt6768_apmixed_probe(struct platform_device *pdev)
++{
++	struct clk_hw_onecell_data *clk_data;
++	struct device_node *node = pdev->dev.of_node;
++	int r;
++
++	clk_data = mtk_alloc_clk_data(22);
++	if (!clk_data) return -ENOMEM;
++	mtk_clk_register_plls(node, plls, ARRAY_SIZE(plls), clk_data);
++	mtk_clk_register_gates(&pdev->dev, node, apmixed_clks, ARRAY_SIZE(apmixed_clks), clk_data);
++	r = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
++	return r;
++}
++
++static int clk_mt6768_top_probe(struct platform_device *pdev)
++{
++	struct clk_hw_onecell_data *clk_data;
++	struct device_node *node = pdev->dev.of_node;
++	int r;
++
++	clk_data = mtk_alloc_clk_data(130);
++	if (!clk_data) return -ENOMEM;
++	mtk_clk_register_factors(top_divs, ARRAY_SIZE(top_divs), clk_data);
++	mtk_clk_register_muxes(&pdev->dev, top_muxes, ARRAY_SIZE(top_muxes), node, &mt6768_clk_lock, clk_data);
++	mtk_clk_register_gates(&pdev->dev, node, top_clks, ARRAY_SIZE(top_clks), clk_data);
++	r = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
++	return r;
++}
++
++static int clk_mt6768_ifr_probe(struct platform_device *pdev)
++{
++	struct clk_hw_onecell_data *clk_data;
++	struct device_node *node = pdev->dev.of_node;
++	int r;
++
++	clk_data = mtk_alloc_clk_data(86);
++	if (!clk_data) return -ENOMEM;
++	mtk_clk_register_gates(&pdev->dev, node, ifr_clks, ARRAY_SIZE(ifr_clks), clk_data);
++	r = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
++	return r;
++}
++
++static const struct of_device_id of_match_clk_mt6768[] = {
++	{ .compatible = "mediatek,apmixed", .data = clk_mt6768_apmixed_probe },
++	{ .compatible = "mediatek,topckgen", .data = clk_mt6768_top_probe },
++	{ .compatible = "mediatek,infracfg_ao", .data = clk_mt6768_ifr_probe },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, of_match_clk_mt6768);
++
++static int clk_mt6768_probe(struct platform_device *pdev)
++{
++	int (*clk_probe)(struct platform_device *d);
++	clk_probe = of_device_get_match_data(&pdev->dev);
++	if (!clk_probe) return -EINVAL;
++	return clk_probe(pdev);
++}
++
++static struct platform_driver clk_mt6768_drv = {
++	.probe = clk_mt6768_probe,
++	.driver = {
++		.name = "clk-mt6768",
++		.of_match_table = of_match_clk_mt6768,
++	},
++};
++
++static int __init clk_mt6768_init(void)
++{
++	return platform_driver_register(&clk_mt6768_drv);
++}
++arch_initcall(clk_mt6768_init);
++MODULE_LICENSE("GPL");
+-- 
+2.43.0

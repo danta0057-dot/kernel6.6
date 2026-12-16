@@ -1,0 +1,54 @@
+name: Build MT6768 Kernel 6.6
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex libssl-dev libelf-dev dwarves \
+            clang lld llvm make python3 git cpio lz4 xz-utils
+
+      - name: Clone Android Common Kernel (android15-6.6-lts)
+        run: |
+          git clone --depth=1 --single-branch --branch android15-6.6-lts \
+            https://android.googlesource.com/kernel/common kernel
+
+      - name: Apply patches (if any)
+        run: |
+          if [ -d patches ] && ls patches/*.patch >/dev/null 2>&1; then
+            for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+              git -C kernel apply "$p"
+            done
+          fi
+
+      - name: Configure kernel
+        run: |
+          cd kernel
+          ARCH=arm64 LLVM=1 LLVM_IAS=1 scripts/kconfig/merge_config.sh \
+            -m arch/arm64/configs/gki_defconfig ../configs/mt6768.fragment
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+
+      - name: Build Image.gz
+        run: |
+          cd kernel
+          make -j"$(nproc)" ARCH=arm64 LLVM=1 LLVM_IAS=1 Image.gz
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mt6768-kernel-6.6
+          path: |
+            kernel/arch/arm64/boot/Image.gz
+            kernel/arch/arm64/boot/Image
+            kernel/.config
