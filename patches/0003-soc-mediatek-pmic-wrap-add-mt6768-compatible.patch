@@ -1,20 +1,39 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Newboot <newboot@local>
-Date: Wed, 16 Dec 2026 14:48:00 +0300
-Subject: [PATCH] soc: mediatek: pmic-wrap: add mt6768 compatible
+Date: Wed, 16 Dec 2026 17:25:00 +0300
+Subject: [PATCH] soc: mediatek: pmic-wrap: add mt6768 compatible without reset cap
 
 ---
- drivers/soc/mediatek/mtk-pmic-wrap.c | 1 +
- 1 file changed, 1 insertion(+)
+ drivers/soc/mediatek/mtk-pmic-wrap.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
 
 diff --git a/drivers/soc/mediatek/mtk-pmic-wrap.c b/drivers/soc/mediatek/mtk-pmic-wrap.c
 --- a/drivers/soc/mediatek/mtk-pmic-wrap.c
 +++ b/drivers/soc/mediatek/mtk-pmic-wrap.c
-@@ -2451,6 +2451,7 @@
+@@ -2293,6 +2293,19 @@ static const struct pmic_wrapper_type pwrap_mt6765 = {
+ 	.init_soc_specific = NULL,
+ };
+ 
++static const struct pmic_wrapper_type pwrap_mt6768 = {
++	.regs = mt6765_regs,
++	.type = PWRAP_MT6765,
++	.arb_en_all = 0x3fd35,
++	.int_en_all = 0xffffffff,
++	.spi_w = PWRAP_MAN_CMD_SPI_WRITE,
++	.wdt_src = PWRAP_WDT_SRC_MASK_ALL,
++	.caps = PWRAP_CAP_DCM,
++	.init_reg_clock = pwrap_common_init_reg_clock,
++	.init_soc_specific = NULL,
++};
++
+ static const struct pmic_wrapper_type pwrap_mt6779 = {
+ 	.regs = mt6779_regs,
+ 	.type = PWRAP_MT6779,
+@@ -2451,6 +2464,7 @@ static const struct pmic_wrapper_type pwrap_mt8516 = {
  static const struct of_device_id of_pwrap_match_tbl[] = {
  	{ .compatible = "mediatek,mt2701-pwrap", .data = &pwrap_mt2701 },
  	{ .compatible = "mediatek,mt6765-pwrap", .data = &pwrap_mt6765 },
-+	{ .compatible = "mediatek,mt6768-pwrap", .data = &pwrap_mt6765 },
++	{ .compatible = "mediatek,mt6768-pwrap", .data = &pwrap_mt6768 },
  	{ .compatible = "mediatek,mt6779-pwrap", .data = &pwrap_mt6779 },
  	{ .compatible = "mediatek,mt6795-pwrap", .data = &pwrap_mt6795 },
  	{ .compatible = "mediatek,mt6797-pwrap", .data = &pwrap_mt6797 },
