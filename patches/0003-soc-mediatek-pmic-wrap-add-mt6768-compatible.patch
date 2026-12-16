@@ -10,7 +10,7 @@ Subject: [PATCH] soc: mediatek: pmic-wrap: add mt6768 compatible without reset c
 diff --git a/drivers/soc/mediatek/mtk-pmic-wrap.c b/drivers/soc/mediatek/mtk-pmic-wrap.c
 --- a/drivers/soc/mediatek/mtk-pmic-wrap.c
 +++ b/drivers/soc/mediatek/mtk-pmic-wrap.c
-@@ -2293,6 +2293,19 @@ static const struct pmic_wrapper_type pwrap_mt6765 = {
+@@ -2293,6 +2293,18 @@ static const struct pmic_wrapper_type pwrap_mt6765 = {
  	.init_soc_specific = NULL,
  };
  
