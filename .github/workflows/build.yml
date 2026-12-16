@@ -25,7 +25,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bc bison flex libssl-dev libelf-dev dwarves \
-            clang lld llvm make python3 git cpio lz4 xz-utils
+            clang lld llvm make python3 git cpio lz4 xz-utils ccache
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-mt6768-${{ github.run_id }}
+          restore-keys: |
+            ccache-mt6768-
+
+      - name: Configure ccache
+        run: |
+          ccache --max-size=4G
+          ccache --set-config=compression=true
+          ccache -z
 
       - name: Clone Android Common Kernel (android15-6.6-lts)
         run: |
@@ -50,7 +64,8 @@ jobs:
       - name: Build Image.gz
         run: |
           cd kernel
-          make -j"$(nproc)" ARCH=arm64 LLVM=1 LLVM_IAS=1 Image.gz
+          make -j"$(nproc)" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" Image.gz
+          ccache -s
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
