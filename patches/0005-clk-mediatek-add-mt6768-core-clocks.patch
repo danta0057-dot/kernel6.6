@@ -7,7 +7,7 @@ Subject: [PATCH] clk: mediatek: add mt6768 core clock driver
 diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
 --- a/drivers/clk/mediatek/Kconfig
 +++ b/drivers/clk/mediatek/Kconfig
-@@ -132,6 +132,14 @@ config COMMON_CLK_MT6765
+@@ -132,5 +132,13 @@ config COMMON_CLK_MT6765
         help
           This driver supports MediaTek MT6765 basic clocks.
  
@@ -24,7 +24,7 @@ diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
 diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
 --- a/drivers/clk/mediatek/Makefile
 +++ b/drivers/clk/mediatek/Makefile
-@@ -4,5 +4,6 @@
+@@ -5,4 +5,5 @@
  
  obj-$(CONFIG_COMMON_CLK_MT6765) += clk-mt6765.o
 +obj-$(CONFIG_COMMON_CLK_MT6768) += clk-mt6768.o

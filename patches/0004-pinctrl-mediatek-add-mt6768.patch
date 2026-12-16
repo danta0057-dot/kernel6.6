@@ -24,7 +24,7 @@ diff --git a/drivers/pinctrl/mediatek/Kconfig b/drivers/pinctrl/mediatek/Kconfig
 diff --git a/drivers/pinctrl/mediatek/Makefile b/drivers/pinctrl/mediatek/Makefile
 --- a/drivers/pinctrl/mediatek/Makefile
 +++ b/drivers/pinctrl/mediatek/Makefile
-@@ -20,6 +20,7 @@ obj-$(CONFIG_PINCTRL_MT8127)		+= pinctrl-mt8127.o
+@@ -21,4 +21,5 @@ obj-$(CONFIG_PINCTRL_MT8127)		+= pinctrl-mt8127.o
  obj-$(CONFIG_PINCTRL_MT6765)		+= pinctrl-mt6765.o
 +obj-$(CONFIG_PINCTRL_MT6768)		+= pinctrl-mt6768.o
  obj-$(CONFIG_PINCTRL_MT6779)		+= pinctrl-mt6779.o
