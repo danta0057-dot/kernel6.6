@@ -33,7 +33,3 @@ CONFIG_DRM_PANFROST=y
 
 # Prevent clk_disable_unused() hang during bring-up
 CONFIG_CMDLINE="console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off kvm-arm.mode=protected bootconfig ioremap_guard clk_ignore_unused pd_ignore_unused"
-
-# Faster bring-up linking (re-enable ThinLTO later)
-CONFIG_LTO_NONE=y
-# CONFIG_LTO_CLANG_THIN is not set
